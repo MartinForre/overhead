@@ -71,6 +71,8 @@ sudo bash ~/pi/install.sh
 sudo reboot
 ```
 
+The installer prompts for an optional Flightera Direct API key. Press Enter to skip. The prompt hides the key and saves it in the root-only `/etc/overhead/app.env` file. A key already in that file is reused. For an existing Pi, use `sudoedit /etc/overhead/app.env` to set or remove the `OVERHEAD_FLIGHTERA_API_KEY` entry, then reboot to apply the change. [Flightera setup and credit use](../apps/README.md#optional-flightera-route-corrections)
+
 Chromium should open the display full-screen after desktop login. On the same local network, open the Companion at [overhead.local:8000/companion/](http://overhead.local:8000/companion/). Choose **Gallery** to verify the display or set its location under **Settings → Live**. Keep port 8000 on the trusted local network. The [app guide](../apps/README.md) covers phone shortcuts and location options.
 
 For a Wi-Fi kiosk, verify startup with Ethernet, keyboard, and mouse disconnected. Check that the display opens full-screen and upright and that another device can reach the Companion over Wi-Fi.

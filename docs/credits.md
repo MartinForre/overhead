@@ -7,6 +7,7 @@ The project’s code, documentation, and original illustrations and app icon are
 - Nearby aircraft positions and callsign watches use adsb.fi. [adsb.fi](https://adsb.fi/) · [Terms](https://github.com/adsbfi/opendata#terms)
 - The nearby feed can fall back to adsb.lol, which publishes its data under the Open Database License 1.0. [adsb.lol API](https://www.adsb.lol/docs/open-data/api) · [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 - Aircraft, airline, and route reference data comes from ADSBDB. [ADSBDB](https://www.adsbdb.com/)
+- Optional route corrections use the Flightera Direct API. [Flightera](https://www.flightera.net/en/data) · [API terms](https://www.flightera.net/en/terms)
 - METAR observations come from the NOAA Aviation Weather Center. [Aviation Weather Center API](https://aviationweather.gov/data/api/)
 - Dated flight tracking uses FlightAware AeroAPI when configured. [FlightAware AeroAPI](https://www.flightaware.com/commercial/aeroapi/)
 - The optional IP-based location estimate uses GeoJS. [GeoJS geolocation API](https://www.geojs.io/docs/v1/endpoints/geo/)

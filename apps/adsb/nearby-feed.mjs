@@ -7,7 +7,7 @@ const primaryIntervalMs = 5_000;
 const fallbackIntervalMs = 180_000;
 const maxCachedRegions = 8;
 
-export function createNearbyFeed({ peekDestination, observeTakeoff = createTakeoffTracker() } = {}) {
+export function createNearbyFeed({ liveRoute, observeTakeoff = createTakeoffTracker() } = {}) {
   const primary = pollProvider(adsbFi, primaryIntervalMs);
   const fallback = pollProvider(adsbLol, fallbackIntervalMs);
 
@@ -35,9 +35,11 @@ export function createNearbyFeed({ peekDestination, observeTakeoff = createTakeo
     response.setHeader("Content-Type", "application/json");
     const metars = metarCache.peek(key, query);
     const ac = snapshot.ac.map(item => {
-      const destination = item && peekDestination?.(item);
       const takeoff = observeTakeoff(item, snapshot.now);
-      return destination || takeoff ? { ...item, knownDestination: destination, observedTakeoff: takeoff } : item;
+      const observedAt = Number.isFinite(item?.seen_pos) && item.seen_pos >= 0
+        ? snapshot.now - item.seen_pos * 1_000 : undefined;
+      const route = item && liveRoute?.(item, observedAt, takeoff);
+      return route || takeoff ? { ...item, ...route, observedTakeoff: takeoff } : item;
     });
     response.end(JSON.stringify({ ...snapshot, ac, metars, maxStationDistanceKm }));
   };

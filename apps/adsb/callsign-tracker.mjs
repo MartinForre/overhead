@@ -16,6 +16,7 @@ export function callsignSelection(input) {
 
 export function createCallsignTracker({
   lookup = adsbFi.fetchCallsign, lookupHex = adsbFi.fetchHex, now = Date.now, observeTakeoff = createTakeoffTracker({ now }),
+  liveRoute,
 } = {}) {
   const entries = new Map();
 
@@ -59,6 +60,9 @@ export function createCallsignTracker({
       const hasPosition = Number.isFinite(aircraft.seen_pos);
       const ground = aircraft.alt_baro === "ground" || aircraft.alt_geom === "ground" || aircraft.ground === true;
       const hasAltitude = Number.isFinite(aircraft.alt_baro) || Number.isFinite(aircraft.alt_geom);
+      const updatedAt = snapshot.now - age * 1_000;
+      const observedTakeoff = observeTakeoff(aircraft, snapshot.now);
+      const routeCorrection = callsign && hasPosition ? liveRoute?.(aircraft, updatedAt, observedTakeoff)?.routeCorrection : undefined;
       return {
         state: "observed",
         aircraftType: typeof aircraft.t === "string" ? aircraft.t : undefined,
@@ -67,8 +71,9 @@ export function createCallsignTracker({
         hex: aircraft.hex,
         category: typeof aircraft.category === "string" ? aircraft.category : undefined,
         operator: normalizeCallsign(callsign).slice(0, 3) || undefined,
-        updatedAt: snapshot.now - age * 1_000,
-        observedTakeoff: observeTakeoff(aircraft, snapshot.now),
+        updatedAt,
+        observedTakeoff,
+        routeCorrection,
         position: {
           latitude: hasPosition ? aircraft.lat : undefined,
           longitude: hasPosition ? aircraft.lon : undefined,

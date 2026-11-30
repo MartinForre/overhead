@@ -190,6 +190,7 @@ export const norwegian = {
   "Updates unavailable": { nb: "Oppdateringer er utilgjengelige", nn: "Oppdateringar er utilgjengelege" },
   "Estimated route": { nb: "Anslått rute", nn: "Anslått rute" },
   "Estimated route from ADSBDB": { nb: "Anslått rute fra ADSBDB", nn: "Anslått rute frå ADSBDB" },
+  "Estimated route from Flightera": { nb: "Anslått rute fra Flightera", nn: "Anslått rute frå Flightera" },
   "Estimated landing time in the display’s time zone": { nb: "Anslått landingstid i skjermens tidssone", nn: "Anslått landingstid i skjermen si tidssone" },
   "Estimated takeoff time in the display’s time zone": { nb: "Anslått tidspunkt da flyet tok av, i skjermens tidssone", nn: "Anslått tidspunkt då flyet tok av, i skjermen si tidssone" },
   "Took off": { nb: "Tok av", nn: "Tok av" },
@@ -253,6 +254,9 @@ export const norwegian = {
   "Backup aircraft positions from": { nb: "Reservekilde for posisjonsdata fra", nn: "Reservekjelde for posisjonsdata frå" },
   ", available under the": { nb: ", tilgjengelig under", nn: ", tilgjengeleg under" },
   "Aircraft, airline, and route reference data from": { nb: "Referansedata om luftfartøy, flyselskaper og ruter fra", nn: "Referansedata om luftfartøy, flyselskap og ruter frå" },
+  "Optional route corrections from": { nb: "Valgfrie rutekorrigeringer fra", nn: "Valfrie rutekorrigeringar frå" },
+  "Optional Flightera API key (press Enter to skip)": { nb: "Valgfri Flightera API-nøkkel (trykk Enter for å hoppe over)", nn: "Valfri Flightera API-nøkkel (trykk Enter for å hoppe over)" },
+  "Invalid Flightera API key format.": { nb: "Ugyldig format på Flightera API-nøkkelen.", nn: "Ugyldig format på Flightera API-nøkkelen." },
   "METAR altimeter settings from the": { nb: "Høydemålerinnstillinger fra METAR levert av", nn: "Høgdemålarinnstillingar frå METAR leverte av" },
   "Tracked flight schedules, status, and positions from": { nb: "Rutetider, status og posisjoner for sporede flygninger fra", nn: "Rutetider, status og posisjonar for spora flygingar frå" },
 };

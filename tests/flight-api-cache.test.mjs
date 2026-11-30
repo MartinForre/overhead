@@ -222,23 +222,156 @@ test("flight reference lookup validates identifiers and shares not-found and fai
   assert.equal(fetcher.mock.callCount(), 4);
 });
 
-test("nearby maps get already-known destinations without adding reference lookups", async (t) => {
+test("nearby maps only get cached destinations that fit each aircraft observation", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   t.mock.method(metarCache, "peek", () => []);
-  const ac = [{ flight: "  sas588  " }, { flight: "SAS123" }, { flight: "SAS588", r: "SAS-588" }];
+  const observation = { lat: 58.96, lon: 5.66, track: 37, alt_baro: 37_000 };
+  const ac = [
+    { ...observation, flight: "  ezy68yk  " },
+    { ...observation, track: 225, flight: "EZY68YK" },
+    { ...observation, flight: "EZY68YK", r: "EZY-68YK" },
+  ];
   t.mock.method(adsbFi, "fetchNearby", async () => ({ snapshot: { now: Date.now(), ac } }));
-  const destination = { latitude: 58.8767, longitude: 5.6378 };
-  const fetcher = t.mock.fn(async () => Response.json({ response: { flightroute: { destination } } }));
+  const barcelona = { iata_code: "BCN", latitude: 41.30, longitude: 2.08 };
+  const gatwick = { iata_code: "LGW", latitude: 51.15, longitude: -.19 };
+  const liverpool = { iata_code: "LPL", latitude: 53.33, longitude: -2.85 };
+  const kittila = { iata_code: "KTT", latitude: 67.70, longitude: 24.85 };
+  let flightroute = { origin: barcelona, destination: gatwick };
+  const fetcher = t.mock.fn(async () => Response.json({ response: { flightroute } }));
   const reference = createFlightReference({ fetcher });
-  const nearby = createNearbyFeed({ peekDestination: reference.peekDestination });
+  const nearby = createNearbyFeed({ liveRoute: reference.liveRoute });
   const observed = async () => JSON.parse((await request(nearby, "/api/aircraft/v2/lat/59/lon/5.5/dist/50")).body).ac;
+  const lookup = () => request(reference, "/api/flight-reference/callsign/EZY68YK");
 
   assert.deepEqual(await observed(), ac);
   assert.equal(fetcher.mock.callCount(), 0);
-  await request(reference, "/api/flight-reference/callsign/SAS588");
-  assert.deepEqual(await observed(), [{ ...ac[0], knownDestination: destination }, ...ac.slice(1)]);
+  await lookup();
+  assert.deepEqual(await observed(), ac);
   assert.equal(fetcher.mock.callCount(), 1);
+
   t.mock.timers.tick(15 * 60_000);
   assert.deepEqual(await observed(), ac);
   assert.equal(fetcher.mock.callCount(), 1);
+  flightroute = { origin: liverpool, destination: kittila };
+  await lookup();
+  const { latitude, longitude } = kittila;
+  assert.deepEqual(await observed(), [{ ...ac[0], knownDestination: { latitude, longitude } }, ...ac.slice(1)]);
+  assert.equal(fetcher.mock.callCount(), 2);
+});
+
+test("Flightera is opt-in and shares a correction across Live and Track only after a route mismatch", async (t) => {
+  const now = Date.UTC(2026, 10, 28, 15, 18);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  t.mock.method(metarCache, "peek", () => []);
+  const aircraft = {
+    hex: "406666", flight: "EZY68YK", r: "G-EZUL", lat: 58.96, lon: 5.66, track: 37, alt_baro: 37_000, seen_pos: 0,
+  };
+  const wrong = {
+    origin: { iata_code: "BCN", latitude: 41.30, longitude: 2.08 },
+    destination: { iata_code: "LGW", latitude: 51.15, longitude: -.19 },
+  };
+  const departure = { code: "LPL", city: "Liverpool", latitude: 53.33, longitude: -2.85 };
+  const destination = { code: "KTT", city: "Kittilä", latitude: 67.70, longitude: 24.85 };
+  const airports = new Map([["EGGP", departure], ["EFKT", destination]]);
+  const flighteraCalls = [];
+  let flightroute = wrong;
+  const flightList = pendingResponse();
+  const fetcher = async (url, options) => {
+    const upstream = new URL(url);
+    if (upstream.hostname === "api.adsbdb.com") return Response.json({ response: { flightroute } });
+    assert.equal(upstream.hostname, "www.flightera.net");
+    assert.equal(options.headers["X-Api-Key"], "test-key");
+    flighteraCalls.push(upstream.pathname);
+    if (upstream.pathname.endsWith("/aircraft/flights")) {
+      assert.equal(upstream.searchParams.get("reg"), aircraft.r);
+      assert.ok(Date.parse(upstream.searchParams.get("start")) < now);
+      assert.ok(Date.parse(upstream.searchParams.get("end")) > now);
+      return flightList.promise;
+    }
+    const ident = upstream.searchParams.get("ident");
+    const { code, city, latitude, longitude } = airports.get(ident);
+    return Response.json([{ ident, iata: code, city, pos_lat: latitude, pos_lng: longitude }]);
+  };
+  const disabled = createFlightReference({ fetcher, flighteraKey: "" });
+  const reference = createFlightReference({ fetcher, flighteraKey: "test-key" });
+  const path = "/api/flight-reference/callsign/EZY68YK";
+  const nearby = createNearbyFeed({ liveRoute: reference.liveRoute });
+  const snapshot = () => ({ now: Date.now(), ac: [aircraft] });
+  t.mock.method(adsbFi, "fetchNearby", async () => ({ snapshot: snapshot() }));
+  const tracker = createCallsignTracker({ liveRoute: reference.liveRoute, lookup: async () => ({ snapshot: snapshot() }) });
+  const selection = { id: "adsb-fi-EZY68YK", callsign: "EZY68YK" };
+  const readNearby = async () => JSON.parse((await request(nearby, "/api/aircraft/v2/lat/59/lon/5.5/dist/50")).body).ac[0];
+
+  await request(disabled, path);
+  assert.equal(disabled.liveRoute(aircraft, now), undefined);
+  assert.equal(await readNearby().then(item => item.routeCorrection), undefined);
+  flightroute = { destination: wrong.destination };
+  await request(reference, path);
+  assert.equal(reference.liveRoute(aircraft, now), undefined);
+  assert.deepEqual(flighteraCalls, []);
+
+  t.mock.timers.tick(15 * 60_000);
+  flightroute = wrong;
+  await request(reference, path);
+  assert.equal(reference.liveRoute(aircraft, now), undefined);
+  assert.equal(reference.liveRoute({ ...aircraft, r: "" }, Date.now()), undefined);
+  assert.equal(reference.liveRoute({ ...aircraft, lat: 46.3, lon: 1, track: 350 }, Date.now())?.routeCorrection, undefined);
+  assert.deepEqual(flighteraCalls, []);
+  assert.equal((await readNearby()).routeCorrection, undefined);
+  assert.equal((await tracker.status(selection)).routeCorrection, undefined);
+  assert.deepEqual(flighteraCalls, ["/dapi/v1/aircraft/flights"]);
+
+  flightList.resolve(Response.json({ flights: [
+    { departure_ident: "EGAA", arrival_ident: "EGGP", status: "landed",
+      scheduled_departure_utc: "2026-11-28T08:25:00Z", scheduled_arrival_utc: "2026-11-28T09:15:00Z" },
+    { departure_ident: "EGGP", arrival_ident: "EFKT", status: "live",
+      scheduled_departure_utc: "2026-11-28T13:40:00Z", scheduled_arrival_utc: "2026-11-28T16:50:00Z" },
+  ] }));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(12_000);
+  const route = { departure, destination };
+  const item = await readNearby();
+  assert.deepEqual(item.routeCorrection, route);
+  assert.deepEqual(item.knownDestination, { latitude: destination.latitude, longitude: destination.longitude });
+  assert.deepEqual((await tracker.status(selection)).routeCorrection, route);
+  assert.equal(flighteraCalls.length, 3);
+
+  t.mock.timers.tick(31 * 60_000);
+  assert.deepEqual((await readNearby()).routeCorrection, route);
+  await request(reference, path);
+  assert.deepEqual((await readNearby()).routeCorrection, route);
+  assert.equal(flighteraCalls.length, 3);
+  assert.equal(reference.liveRoute({ ...aircraft, r: "G-OTHER", track: 225 }, Date.now() - 31_000), undefined);
+  assert.equal(flighteraCalls.length, 3);
+});
+
+test("A Flightera quota response pauses lookups for other aircraft and leaves the route unavailable", async () => {
+  let now = Date.UTC(2026, 10, 28, 15, 18);
+  let flighteraCalls = 0;
+  const reference = createFlightReference({
+    flighteraKey: "test-key", now: () => now, fetcher: async (url) => {
+      if (new URL(url).hostname === "www.flightera.net") {
+        flighteraCalls++;
+        return new Response(null, { status: 402 });
+      }
+      return Response.json({ response: { flightroute: {
+        origin: { iata_code: "BCN", latitude: 41.30, longitude: 2.08 },
+        destination: { iata_code: "LGW", latitude: 51.15, longitude: -.19 },
+      } } });
+    },
+  });
+  const path = "/api/flight-reference/callsign/EZY68YK";
+  const aircraft = { flight: "EZY68YK", r: "G-EZUL", lat: 58.96, lon: 5.66, track: 37, alt_baro: 37_000 };
+  await request(reference, path);
+  assert.equal(reference.liveRoute(aircraft, now), undefined);
+  await new Promise(setImmediate);
+  assert.equal(reference.liveRoute({ ...aircraft, r: "G-EZPV" }, now), undefined);
+  now += 31 * 60_000;
+  await request(reference, path);
+  assert.equal(reference.liveRoute(aircraft, now), undefined);
+  assert.equal(flighteraCalls, 1);
+  now += 30 * 60_000;
+  await request(reference, path);
+  assert.equal(reference.liveRoute(aircraft, now), undefined);
+  assert.equal(flighteraCalls, 2);
 });

@@ -16,7 +16,7 @@ export function trackedMapEntry(flight, selection, referenceDestination, now = D
     key: trackMapAircraftKey(selection.id),
     label: selection.number,
     observedAt,
-    predictionMs: watchingAdsb ? 15_000 : 0,
+    predictionMs: watchingAdsb ? 30_000 : 0,
     historyWindowMs: watchingAdsb ? undefined : 45 * 60_000,
     reportGapMs: watchingAdsb ? undefined : 12 * 60_000,
     lookupRoute: !watchingAdsb && Boolean(flight.destination?.code),

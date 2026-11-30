@@ -6,6 +6,7 @@ import { altitudeReadout, createAircraftArtwork, createAircraftMotion, createAir
 import { callsignDetails } from "./flight-details.js";
 import { fitFlightCards, flightCardOrder } from "./flight-layout.js";
 import { trackedMapEntry } from "./map-aircraft.js";
+import { matchesReferenceRoute } from "./reference-route.js";
 import { estimateArrivalTime, estimateRouteProgress, estimateTakeoffTime, estimateTouchdown, hasCoordinates, isAtDestination } from "./route-progress.js";
 
 const updateInterval = 15_000;
@@ -271,7 +272,6 @@ function createTrackedCard(template, selection, getMotion, layout) {
     description.hidden = !aircraftArt?.description && !status.hidden;
     if (watchingAdsb) {
       route.setAttribute("aria-label", t("Estimated route"));
-      route.title = t("Estimated route from ADSBDB");
       paintReferenceAirports();
     } else {
       paintAirport(departure, flight.origin ?? fallback.origin, {
@@ -384,22 +384,33 @@ function createTrackedCard(template, selection, getMotion, layout) {
     if (!selection.callsign) return;
     if (snapshot.state !== "observed") {
       if (snapshot.state === "unavailable") return;
+      if (snapshot.state !== "waiting") referenceAirports = undefined;
       // Surface broadcasts can return without coordinates after a brief gap.
       resetReferenceProgress({ keepObservation: snapshot.state === "waiting" });
       return;
     }
     const key = snapshot.hex?.toUpperCase() || snapshot.registration;
-    if (key !== observationKey) resetReferenceProgress();
+    if (key !== observationKey) {
+      referenceAirports = undefined;
+      resetReferenceProgress();
+    }
     observationKey = key;
-    const details = await callsignDetails({ flight: selection.callsign, r: snapshot.registration }, signal).catch(() => ({}));
-    if (signal.aborted || flight !== snapshot) return;
-    if (details.departure || details.destination) referenceAirports = details;
-    const { departure: origin, destination, hasIntermediateStop } = referenceAirports ?? {};
-    const { position } = snapshot;
+    const { position, observedTakeoff } = snapshot;
     if (hasCoordinates(position)) lastRoutePosition = { position, updatedAt: snapshot.updatedAt };
     const positionAge = snapshot.updatedAt - lastRoutePosition?.updatedAt;
-    const arrivalPosition = positionAge >= 0 && positionAge <= landingPositionMaxAge ? lastRoutePosition.position : position;
-    const atDestination = isAtDestination(origin, destination, arrivalPosition);
+    const referencePosition = position?.ground && positionAge >= 0 && positionAge <= landingPositionMaxAge
+      ? { ...lastRoutePosition.position, ground: true } : position;
+    if (referenceAirports && !matchesReferenceRoute(referenceAirports, referencePosition, observedTakeoff)) {
+      referenceAirports = undefined;
+      resetReferenceProgress({ keepObservation: true });
+    }
+    const details = await callsignDetails({
+      flight: selection.callsign, r: snapshot.registration, observedTakeoff, routeCorrection: snapshot.routeCorrection,
+    }, signal, referencePosition).catch(() => ({}));
+    if (signal.aborted || flight !== snapshot) return;
+    referenceAirports = details.departure ? details : undefined;
+    const { departure: origin, destination, hasIntermediateStop } = referenceAirports ?? {};
+    const atDestination = isAtDestination(origin, destination, referencePosition);
     const previouslyLanded = landedFlight;
     if (position?.ground && atDestination) {
       rememberLanding(snapshot);
@@ -425,6 +436,7 @@ function createTrackedCard(template, selection, getMotion, layout) {
   }
 
   function paintReferenceAirports() {
+    route.title = t(referenceAirports?.routeSource === "flightera" ? "Estimated route from Flightera" : "Estimated route from ADSBDB");
     const origin = referenceAirports?.departure;
     const takeoff = !latestNote && !landedFlight && referenceAirports
       ? estimateTakeoffTime(referenceAirports, flight.position, flight.updatedAt, flight.observedTakeoff) : undefined;
@@ -508,10 +520,11 @@ function createTrackedCard(template, selection, getMotion, layout) {
         else landingShownAt = undefined;
       }
       flight = snapshot;
+      const routeUpdate = updateReferenceRoute(snapshot);
       const note = trackStateText[snapshot.state] ?? (snapshot.error ? (snapshot.updatedAt ? "Updates unavailable" : snapshot.error) : "");
       paint(note);
       void updateArt(snapshot);
-      return updateReferenceRoute(snapshot);
+      return routeUpdate;
     },
     unavailable() {
       mapSnapshot = undefined;

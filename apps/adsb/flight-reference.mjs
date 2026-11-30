@@ -1,4 +1,7 @@
+import { env } from "node:process";
 import { flightReferenceCallsign } from "../shared/settings-schema.js";
+import { broadcastRoutePosition, referenceAirports, referenceRouteMatch } from "../shared/display/reference-route.js";
+import { createFlighteraRoutes } from "./flightera-routes.mjs";
 
 const referenceApi = "https://api.adsbdb.com/v0";
 const routePrefix = "/api/flight-reference/";
@@ -14,9 +17,10 @@ const referenceCacheMs = 24 * 60 * 60_000;
 const missingCacheMs = 5 * 60_000;
 const failedCacheMs = 30_000;
 
-export function createFlightReference({ fetcher = fetch, now = Date.now } = {}) {
+export function createFlightReference({ fetcher = fetch, now = Date.now, flighteraKey = env.OVERHEAD_FLIGHTERA_API_KEY } = {}) {
   const cached = new Map();
   const pending = new Map();
+  const peekFlighteraRoute = createFlighteraRoutes({ key: flighteraKey, fetcher, now });
 
   function lookup(kind, identifier) {
     const key = kind + "/" + identifier;
@@ -84,15 +88,19 @@ export function createFlightReference({ fetcher = fetch, now = Date.now } = {}) 
     response.end(JSON.stringify({ response: data ?? null }));
   }
 
-  flightReference.peekDestination = (aircraft) => {
+  flightReference.liveRoute = (aircraft, observedAt, observedTakeoff) => {
     const callsign = flightReferenceCallsign(aircraft);
     if (!callsign) return;
     const entry = cached.get("callsign/" + callsign);
-    if (!(entry?.expiresAt > now())) return;
-    const { latitude, longitude } = entry.data?.flightroute?.destination ?? {};
-    if (Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
-      Number.isFinite(longitude) && Math.abs(longitude) <= 180) {
-      return { latitude, longitude };
+    const route = referenceAirports(entry?.data?.flightroute);
+    const position = broadcastRoutePosition(aircraft);
+    const match = entry?.expiresAt > now() ? referenceRouteMatch(route, position, observedTakeoff) : undefined;
+    const routeCorrection = match === true ? undefined :
+      peekFlighteraRoute?.(aircraft, callsign, position, observedAt, observedTakeoff, match === false);
+    const destination = match ? route.destination : routeCorrection?.destination;
+    if (destination) {
+      const { latitude, longitude } = destination;
+      return { knownDestination: { latitude, longitude }, routeCorrection };
     }
   };
 

@@ -2,7 +2,9 @@ import { distanceBetween } from "../flight-weather.js";
 import { closestLongitude, destinationPoint, mapTrack } from "./map-geometry.js";
 import { bearingTo } from "./route-progress.js";
 
-const maximumPredictionMs = 8_000;
+const maximumPredictionMs = 15_000;
+const coastDownMs = 2_000;
+const maximumTurnMs = 4_000;
 const correctionMs = 1_200;
 const historyWindowMs = 90_000;
 const maximumReports = 19;
@@ -39,7 +41,8 @@ export function updateMapMotion(previous, {
   const rate = history.length >= 3 && moving && before?.track !== undefined && track !== undefined
     ? (closestLongitude(track, before.track) - before.track) * 1_000 / (observedAt - prior.observedAt) : 0;
   const turn = speed >= 55 ? Math.max(-4, Math.min(4, observation.turn ?? rate)) : 0;
-  const report = { location, observedAt, speed, track, turn, canPredict: moving, predictionMs };
+  const canPredict = Number.isFinite(observedAt) && (!prior || moving);
+  const report = { location, observedAt, speed, track, turn, canPredict, predictionMs };
   if (!before) return { observation, report, history };
 
   const current = sampleMapMotion(previous, now);
@@ -97,8 +100,24 @@ function predict({ location, observedAt, speed, track, turn, canPredict, predict
   if (!canPredict || track === undefined || !speed || !predictionMs) {
     return { position: [location.longitude, location.latitude], track, moving: false };
   }
-  const elapsed = Math.max(0, Math.min(predictionMs, now - observedAt));
-  const turnDegrees = turn * Math.min(elapsed / 1_000, 4);
-  const position = destinationPoint(location, speed * elapsed / 3_600_000, track + turnDegrees / 2);
-  return { position, track: (track + turnDegrees + 360) % 360, moving: elapsed < predictionMs };
+  const age = Math.max(0, Math.min(predictionMs, now - observedAt));
+  const slowingMs = Math.min(coastDownMs, predictionMs);
+  const slowingFor = Math.max(0, age - (predictionMs - slowingMs));
+  // Reduce the distance travelled as speed drops to zero near the prediction limit.
+  const elapsed = age - slowingFor ** 2 / (2 * slowingMs);
+  const moving = age < predictionMs;
+  const kmPerMs = speed / 3_600_000;
+  if (!turn) return { position: destinationPoint(location, kmPerMs * elapsed, track), track, moving };
+
+  const turningMs = Math.min(elapsed, maximumTurnMs);
+  const turnDegrees = turn * turningMs / 1_000;
+  const halfTurnRadians = turnDegrees * Math.PI / 360;
+  // Use the chord of the turn to locate its endpoint, then continue along the exit track.
+  const chordKm = kmPerMs * turningMs * (halfTurnRadians ? Math.sin(halfTurnRadians) / halfTurnRadians : 1);
+  const [longitude, latitude] = destinationPoint(location, chordKm, track + turnDegrees / 2);
+  const nextTrack = (track + turnDegrees + 360) % 360;
+  const position = elapsed > turningMs
+    ? destinationPoint({ longitude, latitude }, kmPerMs * (elapsed - turningMs), nextTrack)
+    : [longitude, latitude];
+  return { position, track: nextTrack, moving };
 }

@@ -2,7 +2,7 @@ import { localize, setMessage, t } from "../display-formats.js";
 import { flightReferenceCallsign, mapAircraftKey, sameLocation } from "../settings-schema.js";
 import { aircraftTopDown, catalogAircraft } from "./artwork.js";
 import { createAircraftPresentation, createFlightCard, measureArtwork } from "./flight-card.js";
-import { callsignDestination } from "./flight-details.js";
+import { callsignRoute } from "./flight-details.js";
 import { fitFlightCards } from "./flight-layout.js";
 import { isOnGround } from "./landing-gear.js";
 import {
@@ -14,11 +14,13 @@ import {
   projectFromCenter, projectTrackBounds, trackedAircraftBounds,
 } from "./map-geometry.js";
 import { sampleMapMotion, updateMapMotion } from "./map-motion.js";
+import { broadcastRoutePosition, matchesReferenceRoute } from "./reference-route.js";
 import { hasCoordinates } from "./route-progress.js";
 
 const spriteCache = new Map();
 const routeLookupSpacingMs = 1_500;
 const routeLifetimeMs = 15 * 60_000;
+const missingRouteRetryMs = 5 * 60_000;
 
 export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
   const root = element.parentElement;
@@ -340,13 +342,17 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
     const now = Date.now();
     let moving = false;
     for (const marker of markers.values()) {
+      if (marker.clustered || (!refreshAll && !marker.moving)) continue;
       const pose = sampleMapMotion(marker.motion, now, !reducedMotion.matches);
-      if (refreshAll || pose.moving || marker.moving) paintMarker(marker, pose);
+      paintMarker(marker, pose);
       marker.moving = pose.moving;
       moving ||= pose.moving;
     }
     drawDestinations();
-    if (moving) animationFrame = requestAnimationFrame(() => redraw(false));
+    if (moving) animationFrame = requestAnimationFrame(() => {
+      animationFrame = undefined;
+      redraw(false);
+    });
   }
 
   function redrawMap() {
@@ -460,11 +466,10 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
       if (marker.callsign !== callsign || marker.destinationCode !== entry.destinationCode) {
         marker.callsign = callsign;
         marker.destinationCode = entry.destinationCode;
-        marker.lookedUpRoute = false;
+        marker.retryRouteAt = undefined;
         marker.route = undefined;
       }
-      marker.destination = (hasCoordinates(entry.details?.destination) ? entry.details.destination : entry.item.knownDestination) ??
-        (marker.route?.expiresAt > now ? marker.route.destination : undefined);
+      updateDestination(marker, now);
       marker.motion = updateMapMotion(marker.motion, entry, now);
       scaleMarker(marker);
       updateArtwork(marker);
@@ -590,9 +595,20 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
   }
 
   function nextRouteMarker() {
+    const now = Date.now();
     return [...markers.values()].find(marker =>
       marker.callsign && marker.entry.lookupRoute !== false && Number.isFinite(marker.entry.observedAt) &&
-      !marker.lookedUpRoute && !hasCoordinates(marker.destination));
+      !(marker.retryRouteAt > now) && !(marker.route?.expiresAt > now) && !hasCoordinates(marker.destination));
+  }
+
+  function updateDestination(marker, now) {
+    const { details, item } = marker.entry;
+    marker.destination = hasCoordinates(details?.destination) ? details.destination : item.knownDestination;
+    const route = marker.route;
+    if (marker.destination || !(route?.expiresAt > now)) return;
+    if (marker.destinationCode || matchesReferenceRoute(route, broadcastRoutePosition(item), item.observedTakeoff)) {
+      marker.destination = route.destination;
+    }
   }
 
   async function lookupNextRoute() {
@@ -602,13 +618,14 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
     const { callsign, destinationCode } = marker;
     const request = new AbortController();
     lookupController = request;
-    marker.lookedUpRoute = true;
     try {
-      const destination = await callsignDestination(callsign, request.signal, destinationCode);
+      const route = await callsignRoute(callsign, request.signal, destinationCode);
       if (request.signal.aborted || markers.get(marker.key) !== marker || marker.callsign !== callsign ||
-        marker.destinationCode !== destinationCode || !hasCoordinates(destination)) return;
-      marker.route = { destination, expiresAt: Date.now() + routeLifetimeMs };
-      marker.destination = destination;
+        marker.destinationCode !== destinationCode) return;
+      const now = Date.now();
+      if (hasCoordinates(route?.destination)) marker.route = { ...route, expiresAt: now + routeLifetimeMs };
+      else marker.retryRouteAt = now + missingRouteRetryMs;
+      updateDestination(marker, now);
       redraw();
     } finally {
       if (lookupController === request) {

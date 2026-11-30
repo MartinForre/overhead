@@ -1,5 +1,6 @@
 import { catalogAircraft } from "./artwork.js";
 import { flightReferenceCallsign } from "../settings-schema.js";
+import { broadcastRoutePosition, matchesReferenceRoute, referenceAirports } from "./reference-route.js";
 
 const localAirlineNames = {
   BCY: "CityJet",
@@ -43,12 +44,17 @@ export async function resolveAircraft(aircraft, signal) {
   return { ...resolved, model: resolved.model || feedModel || referenceModel };
 }
 
-export async function callsignDetails(aircraft, signal) {
+export async function callsignDetails(aircraft, signal, position = broadcastRoutePosition(aircraft)) {
   const callsign = flightReferenceCallsign(aircraft);
   if (!callsign) return {};
 
   const result = await lookup(`callsign/${callsign}`, signal);
   const route = result?.flightroute;
+  const airports = referenceAirports(route);
+  const correction = aircraft.routeCorrection;
+  const verifiedAirports = matchesReferenceRoute(airports, position, aircraft.observedTakeoff) ? airports :
+    correction && matchesReferenceRoute(correction, position, aircraft.observedTakeoff)
+      ? { ...correction, routeSource: "flightera" } : undefined;
   const rescueCode = /^(NOR)(?:SAR|RSC)\d{1,2}$/.exec(callsign)?.[1] ??
     /^(HKS)(?:SAR|R)(?=[A-Z0-9]*\d)[A-Z0-9]+$/.exec(callsign)?.[1];
   const standardCode = /^([A-Z]{3})\d[A-Z0-9]*$/.exec(callsign)?.[1];
@@ -62,17 +68,17 @@ export async function callsignDetails(aircraft, signal) {
     // Rescue callsigns identify the service. The rescue paint is matched by airframe.
     operatorIcao: !rescueCode && /^[A-Z]{3}$/.test(airlineIcao) && callsign.startsWith(airlineIcao)
       ? airlineIcao : undefined,
-    departure: airportDetails(route?.origin),
-    destination: airportDetails(route?.destination),
-    ...(route?.midpoint ? { hasIntermediateStop: true } : {}),
+    ...verifiedAirports,
   };
 }
 
-export async function callsignDestination(callsign, signal, expectedCode) {
+export async function callsignRoute(callsign, signal, expectedCode) {
   const response = await lookup(`callsign/${callsign}`, signal);
-  const destination = response?.flightroute?.destination;
+  const route = response?.flightroute;
+  if (!route) return;
+  const { destination } = route;
   if (expectedCode && ![destination?.iata_code, destination?.icao_code].map(identifier).includes(identifier(expectedCode))) return;
-  return airportDetails(destination);
+  return referenceAirports(route);
 }
 
 async function airlineFromCode(airlineCode, signal) {
@@ -82,15 +88,6 @@ async function airlineFromCode(airlineCode, signal) {
   if (!Array.isArray(result)) return null;
   const matchingAirlines = result.filter((airline) => identifier(airline?.icao) === airlineCode);
   return matchingAirlines.length === 1 ? matchingAirlines[0] : null;
-}
-
-function airportDetails(airport) {
-  const code = identifier(airport?.iata_code) || identifier(airport?.icao_code);
-  const city = text(airport?.municipality) || text(airport?.name);
-  if (code || city) {
-    const { elevation, latitude, longitude } = airport;
-    return { code, city, elevation: Number.isFinite(elevation) ? elevation : undefined, latitude, longitude };
-  }
 }
 
 function identifier(value) {

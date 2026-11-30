@@ -50,6 +50,33 @@ if [[ ! -s /etc/overhead/github-token ]] &&
     unset token
 fi
 
+app_env=/etc/overhead/app.env
+if [[ -t 0 ]] && ! { [[ -f "$app_env" ]] && grep -Eq '^[[:space:]]*OVERHEAD_FLIGHTERA_API_KEY[[:space:]]*=[[:space:]]*[^[:space:]]' "$app_env"; }; then
+    flightera_prompt='Optional Flightera API key (press Enter to skip)'
+    flightera_invalid='Invalid Flightera API key format.'
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+        nb*|no*) flightera_prompt='Valgfri Flightera API-nøkkel (trykk Enter for å hoppe over)'
+                flightera_invalid='Ugyldig format på Flightera API-nøkkelen.' ;;
+        nn*) flightera_prompt='Valfri Flightera API-nøkkel (trykk Enter for å hoppe over)'
+             flightera_invalid='Ugyldig format på Flightera API-nøkkelen.' ;;
+    esac
+    IFS= read -r -s -p "$flightera_prompt " flightera_key || flightera_key=
+    printf '\n'
+    if [[ "$flightera_key" =~ ^[A-Za-z0-9._~-]+$ ]]; then
+        (
+            umask 077
+            temporary_env=$(mktemp "$app_env.XXXXXX")
+            trap 'rm -f "$temporary_env"' EXIT
+            if [[ -f "$app_env" ]]; then cat "$app_env" > "$temporary_env"; fi
+            printf '\nOVERHEAD_FLIGHTERA_API_KEY=%s\n' "$flightera_key" >> "$temporary_env"
+            mv "$temporary_env" "$app_env"
+        )
+    elif [[ -n "$flightera_key" ]]; then
+        printf '%s\n' "$flightera_invalid" >&2
+    fi
+    unset flightera_key
+fi
+
 # Run as the desktop user so their existing autostart file stays user-owned.
 runuser -u "$kiosk_user" -- sh -eu -c '
     directory="$1/.config/labwc"

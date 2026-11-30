@@ -17,8 +17,8 @@ writeFileSync("dist/pi/build-info.json", JSON.stringify({ number, commit }) + "\
 JS
 
 deno compile --no-config --target aarch64-unknown-linux-gnu \
-  --allow-net=127.0.0.1:8101,127.0.0.1:8102,opendata.adsb.fi:443,api.adsb.lol:443,api.adsbdb.com:443,aviationweather.gov:443,aeroapi.flightaware.com:443 \
-  --allow-env=OVERHEAD_AEROAPI_KEY \
+  --allow-net=127.0.0.1:8101,127.0.0.1:8102,opendata.adsb.fi:443,api.adsb.lol:443,api.adsbdb.com:443,aviationweather.gov:443,aeroapi.flightaware.com:443,www.flightera.net:443 \
+  --allow-env=OVERHEAD_AEROAPI_KEY,OVERHEAD_FLIGHTERA_API_KEY \
   --allow-read=overhead.config.json,overhead.config.json.tmp \
   --allow-write=overhead.config.json,overhead.config.json.tmp \
   --include dist/pi/build-info.json \

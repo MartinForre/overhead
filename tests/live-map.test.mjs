@@ -10,11 +10,25 @@ import {
   clipDestinationLine, curvedDestinationGuide, destinationPoint, mapDiameterBounds, mapTrack, projectFromCenter,
   projectTrackBounds, trackedAircraftBounds,
 } from "../apps/shared/display/map-geometry.js";
-import { artworkAnchor, cropArtworkAnchor, groupGroundAircraft, mapAircraftScale } from "../apps/shared/display/map-aircraft.js";
+import { artworkAnchor, cropArtworkAnchor, groupGroundAircraft, mapAircraftScale, trackedMapEntry } from "../apps/shared/display/map-aircraft.js";
 import { sampleMapMotion, updateMapMotion } from "../apps/shared/display/map-motion.js";
 import { aircraftForList, selectNearbyAircraft } from "../apps/shared/display/nearby-aircraft.js";
+import { matchesReferenceRoute } from "../apps/shared/display/reference-route.js";
 import { distanceBetween } from "../apps/shared/flight-weather.js";
 import { isMapAircraftKey, mapAircraftKey, trackMapAircraftKey } from "../apps/shared/settings-schema.js";
+
+test("Route checks handle connecting legs, runway reports and observed takeoff", () => {
+  const departure = { latitude: 0, longitude: 0 };
+  const midpoint = { latitude: 0, longitude: 6 };
+  const destination = { latitude: 6, longitude: 6 };
+  const route = { departure, midpoint, destination, hasIntermediateStop: true };
+  assert.equal(matchesReferenceRoute(route, { latitude: 0, longitude: 3, heading: 90 }, departure), true);
+  assert.equal(matchesReferenceRoute(route, { latitude: 3, longitude: 6, heading: 0 }, midpoint), true);
+  assert.equal(matchesReferenceRoute(route, { latitude: 3, longitude: 6, heading: 0 }, departure), false);
+  assert.equal(matchesReferenceRoute(route, { ...midpoint, ground: true }), true);
+  assert.equal(matchesReferenceRoute(route, { latitude: 0, longitude: 3, ground: true }), false);
+  assert.equal(matchesReferenceRoute(route, { ground: true }), false);
+});
 
 test("Map rotates north-up artwork to match every ground track", () => {
   for (let step = 0; step < 3600; step++) {
@@ -149,17 +163,25 @@ test("Map records only distinct reports and bounds its prediction and history", 
   };
   const first = updateMapMotion(undefined, observation(0, 359), 0);
   assert.equal(first.history.length, 1);
-  assert.equal(sampleMapMotion(first, 2_000).moving, false);
+  assert.equal(sampleMapMotion(first, 2_000).moving, true);
+  assert.notDeepEqual(sampleMapMotion(first, 2_000).position, sampleMapMotion(first, 3_000).position);
   assert.strictEqual(updateMapMotion(first, observation(0, 359), 1_000), first);
   const next = updateMapMotion(first, observation(1, 1), 5_000);
   assert.equal(next.history.length, 2);
-  assert.equal(sampleMapMotion(next, 5_000).track, 359);
+  const before = sampleMapMotion(first, 5_000);
+  const after = sampleMapMotion(next, 5_000);
+  assert.equal(after.track, before.track);
+  assert.ok(Math.hypot(after.position[0] - before.position[0], after.position[1] - before.position[1]) < 1e-9);
   assert.ok(Math.abs(sampleMapMotion(next, 5_600).track % 360) < 1e-6);
-  assert.equal(sampleMapMotion(next, 6_200).track, 1);
-  assert.equal(sampleMapMotion(next, 6_200).moving, true);
-  assert.equal(sampleMapMotion(next, 6_200, false).moving, false);
-  assert.equal(sampleMapMotion(next, 14_000).moving, false);
-  assert.deepEqual(sampleMapMotion(next, 20_000).position, sampleMapMotion(next, 14_000).position);
+  const corrected = sampleMapMotion(next, 6_200);
+  const { lon, lat } = observation(1, 1).item;
+  assert.deepEqual(corrected.position, destinationPoint({ longitude: lon, latitude: lat }, 180 * 1.852 / 3_000, 1));
+  assert.equal(corrected.track, 1);
+  assert.equal(corrected.moving, true);
+  assert.deepEqual(sampleMapMotion(next, 6_200, false), { position: [lon, lat], track: 1, moving: false });
+  assert.equal(sampleMapMotion(next, 14_000).moving, true);
+  assert.equal(sampleMapMotion(next, 20_000).moving, false);
+  assert.deepEqual(sampleMapMotion(next, 25_000).position, sampleMapMotion(next, 20_000).position);
 
   let state = next;
   for (let n = 2; n <= 24; n++) state = updateMapMotion(state, observation(n, 90), n * 5_000);
@@ -167,7 +189,36 @@ test("Map records only distinct reports and bounds its prediction and history", 
   assert.equal(state.history[0].observedAt, 30_000);
   const returned = updateMapMotion(undefined, observation(25, 90), 125_000);
   assert.equal(returned.history.length, 1);
-  assert.equal(sampleMapMotion(returned, 126_000).moving, false);
+  assert.equal(sampleMapMotion(returned, 126_000).moving, true);
+});
+
+test("Track keeps predicting through a normal poll with an aged fix and eases to a stop without a new fix", () => {
+  const observedAt = 100_000;
+  const receivedAt = observedAt + 4_000;
+  const position = { latitude: 0, longitude: 5, timestamp: observedAt, heading: 90, speed: 720 };
+  const entry = trackedMapEntry({ position }, { id: "adsb-fi-TEST", callsign: "TEST" }, undefined, receivedAt);
+  const motion = updateMapMotion(undefined, entry, receivedAt);
+  assert.equal(sampleMapMotion(motion, receivedAt + 16_000).moving, true);
+  assert.strictEqual(updateMapMotion(motion, entry, receivedAt + 16_000), motion);
+  const longitudeAt = age => sampleMapMotion(motion, observedAt + age).position[0];
+  const fullSpeedStep = longitudeAt(28_000) - longitudeAt(27_000);
+  const firstSlowingStep = longitudeAt(29_000) - longitudeAt(28_000);
+  const lastSlowingStep = longitudeAt(30_000) - longitudeAt(29_000);
+  assert.ok(fullSpeedStep > firstSlowingStep && firstSlowingStep > lastSlowingStep && lastSlowingStep > 0);
+  assert.equal(longitudeAt(30_000), longitudeAt(35_000));
+  assert.equal(sampleMapMotion(motion, observedAt + 30_000).moving, false);
+});
+
+test("Predicted turns continue along the new track when the turn estimate ends", () => {
+  const item = { lat: 0, lon: 0, gs: 320, track: 90, track_rate: 4 };
+  const motion = updateMapMotion(undefined, { item, observedAt: 0 }, 0);
+  const turnEnd = sampleMapMotion(motion, 4_000);
+  const later = sampleMapMotion(motion, 10_000);
+  const [longitude, latitude] = turnEnd.position;
+  assert.equal(turnEnd.track, 106);
+  assert.equal(later.track, 106);
+  const [expectedLongitude, expectedLatitude] = destinationPoint({ longitude, latitude }, 320 * 1.852 / 600, 106);
+  assert.ok(Math.hypot(later.position[0] - expectedLongitude, later.position[1] - expectedLatitude) < 1e-9);
 });
 
 test("Map estimates velocity from observed positions when feed speed and track are missing", () => {

@@ -43,8 +43,9 @@ const roots = {
 const staticPath = /^\/(display|companion|shared|aircrafts|dividers)\/((?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(html|css|js|json|png|webmanifest))$/;
 const flightReference = createFlightReference();
 const observeTakeoff = createTakeoffTracker();
-const nearbyFeed = createNearbyFeed({ peekDestination: flightReference.peekDestination, observeTakeoff });
-const settingsApi = createSettingsApi("overhead.config.json", undefined, createCallsignTracker({ observeTakeoff }));
+const adsbOptions = { liveRoute: flightReference.liveRoute, observeTakeoff };
+const nearbyFeed = createNearbyFeed(adsbOptions);
+const settingsApi = createSettingsApi("overhead.config.json", undefined, createCallsignTracker(adsbOptions));
 
 const server = createServer(async (request, response) => {
   const requestHost = request.headers.host ?? "";

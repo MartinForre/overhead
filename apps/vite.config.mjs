@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+import { loadEnv } from "vite";
 import { createCallsignTracker } from "./adsb/callsign-tracker.mjs";
 import { createNearbyFeed } from "./adsb/nearby-feed.mjs";
 import { createFlightReference } from "./adsb/flight-reference.mjs";
@@ -6,11 +8,14 @@ import { createSettingsApi } from "./settings/settings-api.mjs";
 import { mapLibreAssets } from "./maplibre-assets.mjs";
 
 function registerDisplayApi(server) {
-  const flightReference = createFlightReference();
+  const repository = fileURLToPath(new URL("../", import.meta.url));
+  const { OVERHEAD_FLIGHTERA_API_KEY: flighteraKey } = loadEnv(server.config.mode, repository, "OVERHEAD_FLIGHTERA_API_KEY");
+  const flightReference = createFlightReference({ flighteraKey });
   const observeTakeoff = createTakeoffTracker();
+  const adsbOptions = { liveRoute: flightReference.liveRoute, observeTakeoff };
   server.middlewares.use(mapLibreAssets);
-  server.middlewares.use(createSettingsApi("overhead.config.json", undefined, createCallsignTracker({ observeTakeoff })));
-  server.middlewares.use(createNearbyFeed({ peekDestination: flightReference.peekDestination, observeTakeoff }));
+  server.middlewares.use(createSettingsApi("overhead.config.json", undefined, createCallsignTracker(adsbOptions)));
+  server.middlewares.use(createNearbyFeed(adsbOptions));
   server.middlewares.use(flightReference);
 }
 
