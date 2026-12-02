@@ -1,6 +1,3 @@
-import { distanceBetween } from "../flight-weather.js";
-import { bearingTo } from "./route-progress.js";
-
 const earthRadiusKm = 6_371;
 const radians = Math.PI / 180;
 const mercatorLatitude = 85.05112878;
@@ -100,7 +97,11 @@ export function mapTrack(value) {
   return Number.isFinite(value) && value >= 0 && value < 360 ? value : undefined;
 }
 
-export function clipDestinationLine([x, y], [destinationX, destinationY], width, height) {
+export function clipDestinationLine(start, destination, width, height) {
+  // A partly visible aircraft can have its nose outside. Let the canvas clip both ends then.
+  if (!inViewport(start, width, height)) return destination;
+  const [x, y] = start;
+  const [destinationX, destinationY] = destination;
   const dx = destinationX - x;
   const dy = destinationY - y;
   // Limit the dashed path to the viewport even when its airport is far away.
@@ -110,72 +111,34 @@ export function clipDestinationLine([x, y], [destinationX, destinationY], width,
   return [x + dx * limit, y + dy * limit];
 }
 
-export function curvedDestinationGuide({ position, center, markerCenter, track, nose, destination, reference, project, width, height }) {
-  const [longitude, latitude] = position;
-  const start = { longitude, latitude };
-  const distance = distanceBetween(start, { lon: destination.longitude, lat: destination.latitude });
-  if (!distance) return;
-  const bearing = bearingTo(start, destination);
-  const pointAt = (km, previousLongitude) => {
-    const [lon, lat] = km === distance ? [destination.longitude, destination.latitude]
-      : destinationPoint(start, km, bearing);
-    const unwrapped = closestLongitude(lon, previousLongitude);
-    return { point: project([unwrapped, lat], unwrapped), longitude: unwrapped };
-  };
+export function destinationGuideArc([noseX, noseY], [destinationX, destinationY], track, width, height) {
+  const dx = destinationX - noseX;
+  const dy = destinationY - noseY;
+  const heading = (track - 90) * radians;
+  const forwardX = Math.cos(heading);
+  const forwardY = Math.sin(heading);
+  const along = forwardX * dx + forwardY * dy;
+  const across = forwardX * dy - forwardY * dx;
+  const turn = Math.abs(Math.atan2(across, along));
+  if (turn < .5 * radians) return;
 
-  const probeKm = Math.min(1, distance / 2);
-  const [nearX, nearY] = pointAt(probeKm, reference).point;
-  const pixelsPerKm = Math.hypot(nearX - center[0], nearY - center[1]) / probeKm;
-  if (!(pixelsPerKm > 0 && Number.isFinite(pixelsPerKm))) return;
+  // Use broad bends for gentle turns and keep reversals compact on the map.
+  const mapRadius = Math.min(130, .26 * Math.min(width, height));
+  const radius = Math.min(Math.hypot(dx, dy) / 3, mapRadius / (2 - Math.cos(turn)));
+  if (!radius) return;
+  const side = across < -1e-8 ? -1 : 1;
+  const startAngle = heading - side * Math.PI / 2;
+  const x = noseX - radius * Math.cos(startAngle);
+  const y = noseY - radius * Math.sin(startAngle);
 
-  // Keep the turn legible at the current zoom and give the nose room to clear the artwork.
-  const noseOffset = Math.hypot(nose[0] - markerCenter[0], nose[1] - markerCenter[1]);
-  const turnPixels = Math.max(2 * noseOffset + 12, Math.min(130, .22 * Math.min(width, height)));
-  const joinKm = Math.min(distance, turnPixels / pixelsPerKm);
-  const before = pointAt(Math.max(0, joinKm - probeKm), reference);
-  const join = pointAt(joinKm, before.longitude);
-  const [x, y] = join.point;
-  const dx = x - before.point[0];
-  const dy = y - before.point[1];
-  const tangent = Math.hypot(dx, dy);
-  const chord = Math.hypot(x - nose[0], y - nose[1]);
-  if (!(tangent > 0 && chord > 0)) return;
-
-  const forward = [Math.sin(track * radians), -Math.cos(track * radians)];
-  const out = [dx / tangent, dy / tangent];
-  const reach = Math.min(turnPixels, chord) * .45;
-  const first = [nose[0] + reach * forward[0], nose[1] + reach * forward[1]];
-  const last = [x - reach * out[0], y - reach * out[1]];
-  const alignment = forward[0] * out[0] + forward[1] * out[1];
-  const cross = out[0] * forward[1] - out[1] * forward[0];
-  const sideways = (cross < -1e-8 ? -1 : 1) * Math.max(0, -alignment - .5) * reach * 2;
-  const curves = sideways ? splitTurn(nose, first, last, join.point, [-out[1] * sideways, out[0] * sideways])
-    : [[first, last, join.point]];
-
-  const points = [];
-  const airportOnscreen = inViewport(project([destination.longitude, destination.latitude], reference), width, height);
-  const step = Math.min(160, 64 / pixelsPerKm);
-  let sample = join;
-  for (let km = joinKm; km < distance && (airportOnscreen || inViewport(sample.point, width, height));) {
-    km = Math.min(distance, km + step);
-    sample = pointAt(km, sample.longitude);
-    points.push(sample.point);
-  }
-  return { curves, points };
+  // The radius at the join is perpendicular to the line from the join to the airport.
+  const offset = side * across - radius;
+  const sweep = Math.atan2(offset, along) + Math.asin(radius / Math.hypot(along, offset));
+  const endAngle = startAngle + side * (sweep < 0 ? sweep + 2 * Math.PI : sweep);
+  const end = [x + radius * Math.cos(endAngle), y + radius * Math.sin(endAngle)];
+  return { x, y, radius, startAngle, endAngle, counterclockwise: side < 0, end };
 }
 
-function inViewport([x, y], width, height) {
-  return x >= 0 && x <= width && y >= 0 && y <= height;
-}
-
-function splitTurn(start, first, last, end, offset) {
-  // Split at the midpoint so a reversal has room to go around the aircraft with continuous tangents.
-  const midpoint = ([x, y], [otherX, otherY]) => [(x + otherX) / 2, (y + otherY) / 2];
-  const shift = ([x, y]) => [x + offset[0], y + offset[1]];
-  const a = midpoint(start, first);
-  const b = midpoint(first, last);
-  const c = midpoint(last, end);
-  const d = midpoint(a, b);
-  const e = midpoint(b, c);
-  return [[a, shift(d), shift(midpoint(d, e))], [shift(e), c, end]];
+export function inViewport([x, y], width, height, halfWidth = 0, halfHeight = 0) {
+  return x >= -halfWidth && x <= width + halfWidth && y >= -halfHeight && y <= height + halfHeight;
 }

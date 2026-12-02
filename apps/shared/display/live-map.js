@@ -10,7 +10,7 @@ import {
 } from "./map-aircraft.js";
 import { basemapStyle, loadMapLibre } from "./map-basemap.js";
 import {
-  clampMercatorLatitude, clipDestinationLine, closestLongitude, curvedDestinationGuide, mapDiameterBounds,
+  clampMercatorLatitude, clipDestinationLine, closestLongitude, destinationGuideArc, inViewport, mapDiameterBounds,
   projectFromCenter, projectTrackBounds, trackedAircraftBounds,
 } from "./map-geometry.js";
 import { sampleMapMotion, updateMapMotion } from "./map-motion.js";
@@ -280,7 +280,8 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
 
   function paintMarker(marker, pose) {
     const { node } = marker;
-    const [x, y] = projector(pose.position);
+    const center = projector(pose.position);
+    const [x, y] = center;
     const hasTrack = pose.track !== undefined;
     if (marker.hasTrack !== hasTrack) {
       marker.hasTrack = hasTrack;
@@ -289,8 +290,8 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
       measureMarker(marker);
     }
     const { inset, artWidth, artHeight } = marker;
-    let artworkX = 0;
-    let artworkY = 0;
+    let artworkX = inset;
+    let artworkY = inset;
     if (hasTrack) {
       node.style.setProperty("--aircraft-bearing", pose.track.toFixed(2) + "deg");
       if (marker.sprite && artWidth) {
@@ -301,37 +302,35 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
         artworkY = (artWidth * sin + artHeight * cos) / 2;
       }
     }
+    node.style.setProperty("--marker-x", x.toFixed(2) + "px");
+    node.style.setProperty("--marker-y", y.toFixed(2) + "px");
+    marker.tail = artworkAnchor(x, y, pose.track, artWidth, artHeight, marker.sprite?.tail);
+    marker.showDestination = false;
+    const visible = inViewport(center, width, height, artworkX, artworkY);
+    node.toggleAttribute("data-offscreen", !visible);
+    if (!visible) return;
+
     const focused = node === document.activeElement && node.matches(":focus-visible");
     const ring = marker.key === selected || focused
       ? Math.max(inset, Math.hypot(artWidth, artHeight) / 2 + 5) : 0;
-    const insetX = Math.min(width / 2, Math.max(inset, artworkX, ring));
-    const insetY = Math.min(height / 2, Math.max(inset, artworkY, ring));
-    const left = Math.max(insetX, Math.min(width - insetX, x));
-    const top = Math.max(insetY, Math.min(height - insetY, y));
-    node.style.setProperty("--marker-x", left.toFixed(2) + "px");
-    node.style.setProperty("--marker-y", top.toFixed(2) + "px");
+    if (ring) {
+      const insetY = Math.min(height / 2, Math.max(artworkY, ring));
+      node.style.setProperty("--selection-size", ring * 2 + "px");
+      node.style.setProperty("--label-offset", (Math.max(37, Math.min(width - 37, x)) - x) + "px");
+      node.style.setProperty("--label-distance", insetY + "px");
+      node.toggleAttribute("data-label-above", y > height - insetY - 28);
+    }
+
     if (hasCoordinates(marker.destination)) {
       const mapLongitude = trackFrame && map && caption.hidden ? map.getCenter().lng : location.longitude;
       const reference = closestLongitude(pose.position[0], mapLongitude);
       marker.destinationEnd = projector([marker.destination.longitude, marker.destination.latitude], reference);
-      marker.nose = artworkAnchor(left, top, pose.track, artWidth, artHeight, marker.sprite?.nose);
+      marker.nose = artworkAnchor(x, y, pose.track, artWidth, artHeight, marker.sprite?.nose);
       // Short guides would cross the artwork when the aircraft reaches the airport.
-      marker.showDestination = Math.hypot(marker.destinationEnd[0] - left, marker.destinationEnd[1] - top) >
+      marker.showDestination = Math.hypot(marker.destinationEnd[0] - x, marker.destinationEnd[1] - y) >
         Math.max(artWidth, artHeight) / 2 + 4;
-      marker.guide = marker.showDestination && hasTrack && !isOnGround(marker.entry.item)
-        ? curvedDestinationGuide({
-          position: pose.position, center: [x, y], markerCenter: [left, top], track: pose.track, nose: marker.nose,
-          destination: marker.destination, reference, project: projector, width, height,
-        }) : undefined;
-    } else {
-      marker.showDestination = false;
-    }
-    marker.tail = artworkAnchor(left, top, pose.track, artWidth, artHeight, marker.sprite?.tail);
-    if (ring) {
-      node.style.setProperty("--selection-size", ring * 2 + "px");
-      node.style.setProperty("--label-offset", (Math.max(37, Math.min(width - 37, left)) - left) + "px");
-      node.style.setProperty("--label-distance", insetY + "px");
-      node.toggleAttribute("data-label-above", top > height - insetY - 28);
+      marker.guideArc = marker.showDestination && hasTrack && !isOnGround(marker.entry.item)
+        ? destinationGuideArc(marker.nose, marker.destinationEnd, pose.track, width, height) : undefined;
     }
   }
 
@@ -413,15 +412,14 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
         context.lineWidth = highlighted ? 1.6 : 1.1;
         context.globalAlpha = highlighted ? .83 : .53;
         context.setLineDash([6, 5]);
-        if (marker.guide) {
-          context.beginPath();
-          context.moveTo(...marker.nose);
-          for (const [first, last, end] of marker.guide.curves) context.bezierCurveTo(...first, ...last, ...end);
-          for (const point of marker.guide.points) context.lineTo(...point);
-          context.stroke();
-        } else {
-          drawLine(context, marker.nose, clipDestinationLine(marker.nose, marker.destinationEnd, width, height));
+        context.beginPath();
+        context.moveTo(...marker.nose);
+        const arc = marker.guideArc;
+        if (arc) {
+          context.arc(arc.x, arc.y, arc.radius, arc.startAngle, arc.endAngle, arc.counterclockwise);
         }
+        context.lineTo(...clipDestinationLine(arc?.end ?? marker.nose, marker.destinationEnd, width, height));
+        context.stroke();
       }
     }
     if (routesDrawn && !context) clearOverlay(destinations);
@@ -643,7 +641,7 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
         const { lon, lat } = marker.entry.item;
         const [x, y] = projector([lon, lat]);
         return { marker, x, y };
-      });
+      }).filter(({ x, y }) => inViewport([x, y], width, height));
       for (const group of groupGroundAircraft(points)) {
         const members = group.map(({ marker }) => marker);
         for (const marker of members) grouped.add(marker);
@@ -654,11 +652,10 @@ export function createLiveMap(element, cardTemplate, getMotion, onSelect) {
         remaining.delete(key);
         const x = group.reduce((sum, point) => sum + point.x, 0) / group.length;
         const y = group.reduce((sum, point) => sum + point.y, 0) / group.length;
-        const left = Math.max(22, Math.min(width - 22, x));
-        cluster.style.left = left + "px";
-        cluster.style.top = Math.max(22, Math.min(height - 22, y)) + "px";
+        cluster.style.left = x + "px";
+        cluster.style.top = y + "px";
         cluster.toggleAttribute("data-menu-above", y > height * .68);
-        cluster.style.setProperty("--cluster-menu-x", Math.max(86, Math.min(width - 86, x)) - left + "px");
+        cluster.style.setProperty("--cluster-menu-x", Math.max(86, Math.min(width - 86, x)) - x + "px");
       }
     }
     for (const key of remaining) {

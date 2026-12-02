@@ -80,7 +80,7 @@
   background: transparent;
   color: var(--ink);
 }
-.live-map-marker[data-clustered] { visibility: hidden; }
+.live-map-marker:is([data-clustered], [data-offscreen]) { visibility: hidden; }
 
 button.live-map-marker { pointer-events: auto; cursor: pointer; }
 .live-map-marker:focus-visible { --marker-emphasis: 1; outline: none; }

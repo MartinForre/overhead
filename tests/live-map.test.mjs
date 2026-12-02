@@ -7,8 +7,8 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import { createSettingsApi } from "../apps/settings/settings-api.mjs";
 import {
-  clipDestinationLine, curvedDestinationGuide, destinationPoint, mapDiameterBounds, mapTrack, projectFromCenter,
-  projectTrackBounds, trackedAircraftBounds,
+  clipDestinationLine, destinationGuideArc, destinationPoint, inViewport, mapDiameterBounds, mapTrack,
+  projectFromCenter, projectTrackBounds, trackedAircraftBounds,
 } from "../apps/shared/display/map-geometry.js";
 import { artworkAnchor, cropArtworkAnchor, groupGroundAircraft, mapAircraftScale, trackedMapEntry } from "../apps/shared/display/map-aircraft.js";
 import { sampleMapMotion, updateMapMotion } from "../apps/shared/display/map-motion.js";
@@ -50,49 +50,51 @@ test("Destination guides start at the nose and end at the airport or viewport ed
   assert.deepEqual(artworkAnchor(40, 60, undefined, 20, 40, [.5, 0]), [40, 60]);
   assert.deepEqual(clipDestinationLine([40, 40], [70, 60], 100, 100), [70, 60]);
   assert.deepEqual(clipDestinationLine([40, 40], [40040, -39960], 100, 100), [80, 0]);
+  assert.deepEqual(clipDestinationLine([-10, 40], [-20, 70], 100, 100), [-20, 70]);
 });
 
-test("Curved destination guides leave along the ground track and join the great-circle route", () => {
-  const width = 1_000;
-  const height = 650;
-  const reference = 5;
-  const position = [5, 59];
-  const destination = { longitude: -74, latitude: 40.6 };
-  const project = projectTrackBounds({ center: { longitude: -34.5 }, bounds: [[-81, 35], [12, 68]] },
-    width, height, { left: 25, right: 25, top: 25, bottom: 25 });
-  const center = project(position, reference);
-  const track = 45;
-  const nose = artworkAnchor(...center, track, 22, 30, [.5, 0]);
-  const { curves, points } = curvedDestinationGuide({
-    position, center, markerCenter: center, track, nose, destination, reference, project, width, height,
-  });
-  const [[firstX, firstY]] = curves[0];
-  assert.ok(firstX > nose[0] && firstY < nose[1]);
-  assert.ok(Math.abs(firstX - nose[0] + firstY - nose[1]) < 1e-9);
-  assert.ok(points[0][0] < curves.at(-1)[2][0]);
-  assert.ok(points.some(([, y]) => y < center[1] - 20));
-  assert.deepEqual(points.at(-1), project([-74, 40.6], reference));
+test("Destination arcs straighten as the ground track lines up with the airport", () => {
+  const nose = [60, 250];
+  const airport = [340, 250];
+  assert.equal(destinationGuideArc(nose, airport, 90, 400, 800), undefined);
+  assert.equal(destinationGuideArc(nose, airport, 90.4, 400, 800), undefined);
+
+  for (const side of [-1, 1]) {
+    let previousSweep = 0;
+    for (const difference of [1, 15, 35, 65, 95, 150, 179]) {
+      const arc = destinationGuideArc(nose, airport, 90 + side * difference, 400, 800);
+      const sweep = Math.abs(arc.endAngle - arc.startAngle);
+      assert.equal(arc.counterclockwise, side === 1);
+      assert.ok(sweep > previousSweep && sweep < 2 * Math.PI);
+      previousSweep = sweep;
+    }
+  }
 });
 
-test("Curved destination guides retain their longitude across the date line and round a reversal", () => {
+test("Destination arcs start along the nose and join their final line tangentially across the date line", () => {
   const width = 900;
   const height = 500;
   const reference = 179.8;
-  const position = [reference, 0];
-  const destination = { longitude: -179.2, latitude: 0 };
   const project = projectTrackBounds({ center: { longitude: 180 }, bounds: [[178.5, -.75], [181.5, .75]] },
     width, height, { left: 0, right: 0, top: 0, bottom: 0 });
-  const center = project(position, reference);
-  const track = 270;
-  const nose = artworkAnchor(...center, track, 22, 30, [.5, 0]);
-  const { curves, points } = curvedDestinationGuide({
-    position, center, markerCenter: center, track, nose, destination, reference, project, width, height,
-  });
-  assert.equal(curves.length, 2);
-  assert.ok(curves[0][0][0] < nose[0]);
-  assert.ok(Math.abs(curves[0][2][1] - center[1]) > 25);
-  assert.deepEqual(points.at(-1), project([180.8, 0], reference));
-  assert.ok(points.every(([x]) => x > center[0]));
+  const center = project([reference, 0], reference);
+  const airport = project([-179.2, 0], reference);
+  assert.ok(airport[0] > center[0]);
+
+  for (const track of [0, 70, 110, 180, 269.9, 270, 270.1]) {
+    const nose = artworkAnchor(...center, track, 22, 30, [.5, 0]);
+    const arc = destinationGuideArc(nose, airport, track, width, height);
+    const start = [arc.x + arc.radius * Math.cos(arc.startAngle), arc.y + arc.radius * Math.sin(arc.startAngle)];
+    assert.ok(Math.hypot(start[0] - nose[0], start[1] - nose[1]) < 1e-9);
+    const direction = arc.counterclockwise ? -1 : 1;
+    const startTangent = arc.startAngle + direction * Math.PI / 2;
+    assert.ok(Math.abs(startTangent - (track - 90) * Math.PI / 180) < 1e-9);
+    const endTangent = arc.endAngle + direction * Math.PI / 2;
+    const dx = airport[0] - arc.end[0];
+    const dy = airport[1] - arc.end[1];
+    assert.ok(Math.abs(dx * Math.sin(endTangent) - dy * Math.cos(endTangent)) < 1e-9);
+    assert.ok(dx * Math.cos(endTangent) + dy * Math.sin(endTangent) > 0);
+  }
 });
 
 test("Aircraft size is bounded by airframe and altitude and close ground aircraft can share a pin", () => {
@@ -135,6 +137,20 @@ test("Fallback projection also uses the longer side for the diameter", () => {
   for (const [width, height] of [[300, 600], [600, 300]]) {
     const [x, y] = projectFromCenter(pole, destinationPoint(pole, 50, 75), 50, width, height);
     assert.ok(Math.abs(Math.hypot(x - width / 2, y - height / 2) - 300) < 1e-6);
+  }
+});
+
+test("The portrait map shows only aircraft artwork that overlaps the viewport", () => {
+  const location = { latitude: 59, longitude: 5 };
+  const width = 400;
+  const height = 800;
+  const radius = 150;
+  for (const bearing of [90, 270]) {
+    const nearEdge = projectFromCenter(location, destinationPoint(location, 78, bearing), radius, width, height);
+    const fartherOut = projectFromCenter(location, destinationPoint(location, 100, bearing), radius, width, height);
+    assert.equal(inViewport(nearEdge, width, height), false);
+    assert.equal(inViewport(nearEdge, width, height, 25, 30), true);
+    assert.equal(inViewport(fartherOut, width, height, 25, 30), false);
   }
 });
 
