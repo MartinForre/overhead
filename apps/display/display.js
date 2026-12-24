@@ -4,6 +4,9 @@ import { connectSettings } from "../shared/settings-client.js";
 const display = mountDisplay(document.querySelector("#aircraft-display"));
 
 connectSettings({
-  onSettings: display.applySettings,
+  onSettings(settings) {
+    document.body.dataset.rotation = settings.displayRotation;
+    display.applySettings(settings);
+  },
   onGalleryStep: display.applyGalleryStep,
 });

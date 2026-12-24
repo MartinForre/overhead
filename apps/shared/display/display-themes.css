@@ -173,7 +173,7 @@
   z-index: -2;
   inset: auto 0 0;
   isolation: isolate;
-  block-size: clamp(40px, 15svh, 150px);
+  block-size: clamp(40px, 15cqh, 150px);
   pointer-events: none;
 }
 

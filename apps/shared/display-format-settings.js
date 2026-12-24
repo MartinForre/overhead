@@ -23,6 +23,14 @@ export function bindDisplayFormatSettings(showStatus) {
         <option value="12-hour" data-i18n>12-hour</option>
       </select>
     </label>
+    <label><span data-i18n>Frame rotation</span>
+      <select name="displayRotation" id="display-rotation" autocomplete="off">
+        <option value="none" data-i18n>No rotation</option>
+        <option value="left" data-i18n>90° left</option>
+        <option value="right" data-i18n>90° right</option>
+        <option value="inverted" data-i18n>180°</option>
+      </select>
+    </label>
   `;
   const fields = [...section.querySelectorAll("select")];
   let applied = defaultSettings;

@@ -1,3 +1,4 @@
+import { displayRect } from "./display-rect.js";
 import { localize, t } from "../display-formats.js";
 import { createFlightCard, placeAircraftScenery } from "./flight-card.js";
 import { fitFlightCards, flightCardOrder } from "./flight-layout.js";
@@ -186,7 +187,7 @@ export function createFlightBoard(list, cardTemplate, setStatus, getMotion, onTr
         const { rect, tilt } = job.artwork;
         const entryTilt = job.item.view.isHelicopter ? helicopterForwardTilt : tilt;
         await fly(run, job.artwork, rect, "enter", [
-          { transform: `translateX(${window.innerWidth - rect.left + 24}px) rotate(${entryTilt}deg)` },
+          { transform: `translateX(${document.body.clientWidth - rect.left + 24}px) rotate(${entryTilt}deg)` },
           { transform: `translateX(0px) rotate(${tilt}deg)` },
         ], settings.enter, settings.easing.enter);
         if (!run.signal.aborted) job.slot.art.removeAttribute("data-airborne");
@@ -234,7 +235,7 @@ function captureArtwork(art) {
   const aircraft = art.firstElementChild;
   if (aircraft) return {
     aircraft,
-    rect: art.getBoundingClientRect(),
+    rect: displayRect(art),
     tilt: parseFloat(getComputedStyle(aircraft).rotate) || 0,
     gearDown: aircraft.hasAttribute("data-gear-down"),
   };
@@ -251,7 +252,7 @@ async function transfer(run, job, settings) {
   const dx = to.left + (to.width - from.width) / 2 - from.left;
   const dy = to.top + (to.height - from.height) / 2 - from.top;
   const direction = job.item.view.isHelicopter || Math.abs(dy) < 6 ? 0 : Math.sign(dy);
-  const lane = direction * Math.min(90, window.innerWidth * 0.12);
+  const lane = direction * Math.min(90, document.body.clientWidth * 0.12);
   const widthRatio = to.width / from.width;
   const heightRatio = to.height / from.height;
   const tiltChange = tilt - original.tilt;

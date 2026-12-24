@@ -1,3 +1,4 @@
+import { displayRect } from "./display-rect.js";
 import { formatAltitude, formatClock, formatDistance, formatNumber, formatSpeed, t } from "../display-formats.js";
 import { aircraftGear, aircraftImage, aircraftTopDown, catalogAircraft } from "./artwork.js";
 import { callsignDetails, resolveAircraft } from "./flight-details.js";
@@ -174,8 +175,8 @@ export function createAircraftArtwork(picture, getMotion, frame = picture) {
   function sceneryFrame() {
     const layer = scenery.find(layer => !layer.hidden);
     if (!layer) return null;
-    const { top, height } = frame.getBoundingClientRect();
-    const { left, width } = art.getBoundingClientRect();
+    const { top, height } = displayRect(frame);
+    const { left, width } = displayRect(art);
     const contact = layer.dataset.scenery === "runway" ? picture.style.getPropertyValue("--gear-contact") : "";
     const bottom = Number(contact || picture.style.getPropertyValue("--art-bottom") || 0.92);
     return { layer, top: top + height * bottom, left, width };
@@ -193,7 +194,7 @@ export function createAircraftArtwork(picture, getMotion, frame = picture) {
 export function placeAircraftScenery(host, cards) {
   const frames = Array.from(cards, card => card.sceneryFrame());
   if (!frames.some(Boolean)) return;
-  const { top, left } = host.getBoundingClientRect();
+  const { top, left } = displayRect(host);
   for (const frame of frames) {
     if (!frame) continue;
     const { style } = frame.layer;

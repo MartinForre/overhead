@@ -41,11 +41,11 @@ If the Pi will move between networks, add a second profile before you move it.
 
 [NetworkManager connection editor](https://www.networkmanager.dev/docs/api/latest/nmtui.html)
 
-### Optional portrait orientation
+### Optional frame rotation
 
-Turn the monitor a quarter turn and leave room for its cables. On the Pi’s desktop, open **Raspberry Pi menu → Preferences → Control Centre → Screens**, right-click the monitor, and choose **Orientation → Left** or **Right**. Keep the monitor’s native resolution. Apply and confirm when the desktop is upright.
+Mount the frame with room for its cables. After installation, open **Display settings → Frame rotation** in the companion app. Choose **90° left**, **90° right**, or **180°** to turn the picture upright. The change takes effect immediately and survives a restart. It applies to all Overhead display pages on this server. The companion and Pi desktop stay as they are.
 
-Configure rotation as the desktop user who will run the kiosk. With a keyboard attached, press **Alt+F4** to close a running full-screen Chromium window. [Raspberry Pi display settings](https://www.raspberrypi.com/documentation/computers/configuration.html#configure-display-settings)
+If the desktop is already upright, leave **No rotation** selected.
 
 ### Enable desktop autologin
 

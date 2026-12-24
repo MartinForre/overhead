@@ -1,3 +1,4 @@
+import { displayRect } from "./display-rect.js";
 export function flightCardOrder(ranked) {
   return ranked.length === 3 ? [ranked[1], ranked[0], ranked[2]] : ranked;
 }
@@ -10,13 +11,13 @@ export function fitFlightCards(list, alignRoutes) {
     return true;
   }
 
-  const boardHeight = list.getBoundingClientRect().height;
+  const boardHeight = displayRect(list).height;
   const { gridTemplateColumns, rowGap } = getComputedStyle(list);
   const singleRow = gridTemplateColumns.split(/\s+/).length === cards.length;
   const gap = parseFloat(rowGap);
   function fits() {
     alignRoutes?.();
-    const heights = cards.map(card => card.getBoundingClientRect().height);
+    const heights = cards.map(card => displayRect(card).height);
     const tallest = Math.max(...heights);
     if (singleRow) return tallest <= boardHeight;
     if (cards.length === 2) return tallest * 2 + gap <= boardHeight;

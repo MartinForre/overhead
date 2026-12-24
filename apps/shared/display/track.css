@@ -159,6 +159,6 @@
   .track-times { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-height: 550px) {
+@container screen (max-height: 550px) {
   .track-list[data-count="1"] .flight-topline { padding-inline-end: 48px; }
 }
